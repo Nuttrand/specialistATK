@@ -21,7 +21,8 @@ from pdfminer.pdfpage import PDFPage
 
 
 class PriceTestCase(unittest.TestCase):
-    savePath = "C:\\Users\\Student\\Downloads\\"
+    # savePath = "C:\\Users\\...\\Downloads\\"
+    savePath = "/home/elenadebian/"
     # подготовка к каждому тесту
     def setUp(self):
         # запуск Firefox при начале каждого теста
@@ -31,21 +32,68 @@ class PriceTestCase(unittest.TestCase):
         self.page = self.driver.get(
             'https://service-online.su/forms/cenniki/'
         )
-        # открытие окна авторизации
+
+        # Ждём загрузки страницы
+        wait(self.driver, 20).until(
+            lambda driver: driver.execute_script(
+                "return document.readyState"
+            ) == "complete"
+        )
+
+        # Проверяем, есть ли всплывающее окно
+        print("Текущие окна:", self.driver.window_handles)
+
+        # Ищем кнопку закрытия popup
+        close_buttons = self.driver.find_elements(
+            By.CSS_SELECTOR,
+            "button[aria-label='Close']"
+        )
+
+        if close_buttons:
+            close_buttons[0].click()
+
+        # # открытие окна авторизации
         elem = self.driver.find_element(By.ID, "enter")
         elem.click()
         time.sleep(3)
+
+        # Переключаемся в iframe авторизации
+        wait(self.driver, 15).until(
+            expected_conditions.frame_to_be_available_and_switch_to_it(
+                (By.CSS_SELECTOR, "iframe[src*='auth/login.php']")
+            )
+        )
+
+        # Закрываем уведомление о cookie
+        gdpr_button = wait(self.driver, 10).until(
+            expected_conditions.presence_of_element_located(
+                (By.CSS_SELECTOR, "button.gdpr-btn-accept")
+            )
+        )
+
+        self.driver.execute_script(
+            "arguments[0].click();", gdpr_button
+        )
+
         # ввод логина и пароля
         elem = self.driver.find_element(By.NAME, "login")
         elem.send_keys("az0prolyn@heheee.com")
         elem = self.driver.find_element(By.NAME, "password")
         elem.send_keys("242NonUsAuh138w48")
+        # Согласие на обработку персональных данных
         elem = self.driver.find_element(By.NAME, "soglasie")
-        elem.click()
+        if not elem.is_selected():
+            elem.click()
+
+        # Принятие пользовательского соглашения
+        elem = self.driver.find_element(By.NAME, "soglasie2")
+        if not elem.is_selected():
+            elem.click()
         # нажатие кнопки "Войти"
         elem = self.driver.find_element(By.NAME, "test_enter")
         elem.click()
-        # 5 сек ожидания открытия окна
+        self.driver.switch_to.default_content()
+    #    5 сек ожидания открытия окна
         time.sleep(5)
         # закрытие сообщения об успешном входе
         elem = self.driver.find_element(By.CSS_SELECTOR, "button[aria-label=Close]")
