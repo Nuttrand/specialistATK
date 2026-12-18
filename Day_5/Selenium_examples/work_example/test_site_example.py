@@ -2,13 +2,9 @@ import unittest
 from selenium import webdriver
 import time
 from selenium.webdriver.common.by import By
-import textract
 # для работы с сохраненными файлами
 import os
-# в именах сохраненных файлов ставится дата
-import datetime
 # для очистки папки с сохраненными файлами после теста
-import shutil
 from selenium.webdriver.support.wait import WebDriverWait as wait
 from selenium.webdriver.support import expected_conditions
 import pdfminer
@@ -22,12 +18,34 @@ from pdfminer.pdfpage import PDFPage
 
 class PriceTestCase(unittest.TestCase):
     # savePath = "C:\\Users\\...\\Downloads\\"
-    savePath = "/home/elenadebian/"
+    savePath = "/home/elenadebian/PythonTest_18082025/Day_5/Selenium_examples/work_example/"
     # подготовка к каждому тесту
     def setUp(self):
         # запуск Firefox при начале каждого теста
-        self.driver = webdriver.Firefox()
+        # self.driver = webdriver.Firefox()
+        options = webdriver.FirefoxOptions()
+
+        # Папка для скачивания
+        options.set_preference("browser.download.dir", self.savePath)
+        options.set_preference("browser.download.folderList", 2)
+
+        # Не показывать диалог сохранения PDF
+        options.set_preference(
+            "browser.helperApps.neverAsk.saveToDisk",
+            "application/pdf"
+        )
+
+        # Отключить встроенный просмотрщик PDF
+        options.set_preference("pdfjs.disabled", True)
+
+        # Использовать заданную папку загрузок
+        options.set_preference("browser.download.useDownloadDir", True)
+
+        self.driver = webdriver.Firefox(options=options)
+
         self.driver.maximize_window()
+        # Запоминаем вкладку со страницей ценников
+        self.main_window = self.driver.current_window_handle    
         # открытие страницы при начале каждого теста
         self.page = self.driver.get(
             'https://service-online.su/forms/cenniki/'
@@ -39,9 +57,6 @@ class PriceTestCase(unittest.TestCase):
                 "return document.readyState"
             ) == "complete"
         )
-
-        # Проверяем, есть ли всплывающее окно
-        print("Текущие окна:", self.driver.window_handles)
 
         # Ищем кнопку закрытия popup
         close_buttons = self.driver.find_elements(
@@ -102,14 +117,25 @@ class PriceTestCase(unittest.TestCase):
 
     # окончание каждого теста
     def tearDown(self):
-        # выход с сайта во избежание блокировки
-        # системой защиты от подбора пароля
-        ul = self.driver.find_element(By.ID, "menu")
-        lis = ul.find_elements(By.TAG_NAME, "li")
-        li = lis[-1]
-        li.click()
-        # закрытие браузера при окончании каждого теста
-        self.driver.close()
+        try:
+            # Возвращаемся на исходную вкладку с ценниками
+            if self.main_window in self.driver.window_handles:
+                self.driver.switch_to.window(self.main_window)
+
+            # Проверяем, доступно ли меню
+            menu = self.driver.find_elements(By.ID, "menu")
+
+            if menu:
+                # Выходим из аккаунта
+                ul = menu[0]
+                lis = ul.find_elements(By.TAG_NAME, "li")
+                lis[-1].click()
+
+                time.sleep(2)
+
+        finally:
+            # Закрываем все вкладки и браузер
+            self.driver.quit()
 
     # тест на наличие ссылки "Личный кабинет" в меню
     def testAuthorization(self):
@@ -136,9 +162,9 @@ class PriceTestCase(unittest.TestCase):
                 option.click()
                 break
 
-        elem = self.driver.find_element(By.ID, "tovar_ed_default")
+        elem = self.driver.find_element(By.NAME, "tovar_ed[]")
         elem.send_keys("kg")
-        elem = self.driver.find_element(By.ID, "tovar_country_default")
+        elem = self.driver.find_element(By.NAME, "tovar_country[]")
         elem.send_keys("RU")
 
         # таблица с товарами
@@ -148,115 +174,233 @@ class PriceTestCase(unittest.TestCase):
         # название товара
         td = tr.find_element(By.CLASS_NAME, "tovar_name")
         field = td.find_element(By.TAG_NAME, "textarea")
-        field.send_keys("Candy Southern Night")
+        field.send_keys("CandySouthern Night")
         # цена товара - английский формат с точкой
         td = tr.find_element(By.CLASS_NAME, "tovar_cena")
         field = td.find_element(By.TAG_NAME, "input")
         field.send_keys("10.55")
 
         # жмем ссылку "Скачать"
-        elem = self.driver.find_element(By.ID, "download")
-        elem.click()
-        time.sleep(2)
+
+        for element_id in ("print_blank", "save_blank"):
+            elem = self.driver.find_element(By.ID, element_id)
+
+        # Запоминаем окна, которые были открыты до нажатия
+        old_windows = self.driver.window_handles
+
+        # Нажимаем кнопку «Печать»
+        self.driver.find_element(By.ID, "print_blank").click()
+
+        # Ждём открытия нового окна
+        wait(self.driver, 15).until(
+            lambda driver: len(driver.window_handles) > len(old_windows)
+        )
+
+        # Переключаемся на новое окно с PDF
+        new_windows = [
+            window for window in self.driver.window_handles
+            if window not in old_windows
+        ]
+
+        self.driver.switch_to.window(new_windows[-1])
+
+        # Ждём загрузки PDF
+        wait(self.driver, 15).until(
+            lambda driver: "/pdf/" in driver.current_url
+        )
+
+        # Находим кнопку скачивания в PDF-просмотрщике
+        download_button = wait(self.driver, 15).until(
+            expected_conditions.presence_of_element_located(
+                (By.ID, "download")
+            )
+        )
+
+        # Нажимаем кнопку
+        download_button.click()
+
+        time.sleep(5)
 
 
         # 5 сек ожидания
         # на случай, если Firefox спросит, сохранять файл
         time.sleep(5)
 
-        # проверяем наличие сохраненного файла по названию
-        today = datetime.date.today()
-        fullpath = (self.savePath + "cenniki_new-" + today.strftime("%Y-%m-%d") + ".pdf")
-        self.assertEqual(os.path.isfile(fullpath), True)
 
-        # получаем текст из сохраненного файла
-        page = textract.process(fullpath)
-        # проверяем наличие введенных значений в тексте файла
-        # print(page)
-        self.assertIn(b"Eurotorg", page)
-        self.assertIn(b"2025/08/20", page)
-        self.assertIn(b"kg", page)
-        self.assertIn(b"RU", page)
-        self.assertIn(b"Candy Southern Night", page)
+        # Ищем скачанный PDF-файл
+        files = [
+            filename for filename in os.listdir(self.savePath)
+            if filename.startswith("cenniki_new") and filename.endswith(".pdf")
+        ]
+
+        self.assertTrue(files, "PDF-файл не найден")
+
+        # Выбираем последний скачанный файл
+        fullpath = os.path.join(
+            self.savePath,
+            max(files, key=lambda filename: os.path.getmtime(
+                os.path.join(self.savePath, filename)
+            ))
+        )
 
 
+        # Получаем текст из сохраненного PDF-файла
+        with open(fullpath, 'rb') as fh:
+            resource_manager = PDFResourceManager()
+            fake_file_handle = io.StringIO()
 
+            converter = TextConverter(resource_manager, fake_file_handle)
+            page_interpreter = PDFPageInterpreter(resource_manager, converter)
+
+            for page_obj in PDFPage.get_pages(
+                fh, caching=True, check_extractable=True
+            ):
+                page_interpreter.process_page(page_obj)
+
+            page = fake_file_handle.getvalue()
+
+            converter.close()
+            fake_file_handle.close()
+
+        # Проверяем наличие введенных значений в тексте файла
+        self.assertIn("Eurotorg", page)
+        self.assertIn("2025/08/20", page)
+        self.assertIn("kg", page)
+        self.assertIn("RU", page)
+        self.assertIn("CandySouthern Night", page)
+
+
+    # тест сохранения одного ценника на русском
 
     # тест сохранения одного ценника на русском
     def testOnePriceRu(self):
         elem = self.driver.find_element(By.ID, "comp_name")
         elem.send_keys("ООО Евроторг")
+
         elem = self.driver.find_element(By.ID, "date")
+        elem.clear()
         elem.send_keys("20.08.2025")
-        # выбор российского рубля в выпадающем списке валют
+
+        # Выбор российского рубля
         elem = self.driver.find_element(By.NAME, "currency_code")
         elem.click()
         options = elem.find_elements(By.TAG_NAME, "option")
+
         for option in options:
             if option.text == "₽ российский рубль":
                 option.click()
                 break
 
-        elem = self.driver.find_element(By.ID, "tovar_ed_default")
+        elem = self.driver.find_element(By.NAME, "tovar_ed[]")
         elem.send_keys("кг")
-        elem = self.driver.find_element(By.ID, "tovar_country_default")
+
+        elem = self.driver.find_element(By.NAME, "tovar_country[]")
         elem.send_keys("РФ")
 
-        # таблица с товарами
+        # Таблица с товарами
         elem = self.driver.find_element(By.ID, "tab1")
         tbody = elem.find_element(By.TAG_NAME, "tbody")
         tr = tbody.find_element(By.TAG_NAME, "tr")
-        # название товара
+
+        # Название товара
         td = tr.find_element(By.CLASS_NAME, "tovar_name")
         field = td.find_element(By.TAG_NAME, "textarea")
-        field.send_keys("Конфеты Южная ночь")
-        # цена товара
+        field.send_keys("КонфетыЮжнаяночь")
+
+        # Цена товара
         td = tr.find_element(By.CLASS_NAME, "tovar_cena")
         field = td.find_element(By.TAG_NAME, "input")
+        field.clear()
         field.send_keys("10,55")
+        # Запоминаем открытые окна
+        old_windows = self.driver.window_handles
 
-        # жмем ссылку "Скачать"
-        elem = self.driver.find_element(By.ID, "download")
-        elem.click()
-        # 5 сек ожидания
-        # на случай, если Firefox спросит, сохранять файл
+        # Нажимаем кнопку «Печать»
+        self.driver.find_element(By.ID, "print_blank").click()
+
+        # Ждём открытия нового окна
+        wait(self.driver, 15).until(
+            lambda driver: len(driver.window_handles) > len(old_windows)
+        )
+
+        # Переключаемся на окно с PDF
+        new_windows = [
+            window for window in self.driver.window_handles
+            if window not in old_windows
+        ]
+
+        self.driver.switch_to.window(new_windows[-1])
+
+        # Ждём загрузки PDF
+        wait(self.driver, 15).until(
+            lambda driver: "/pdf/" in driver.current_url
+        )
+
+        # Находим кнопку скачивания
+        download_button = wait(self.driver, 15).until(
+            expected_conditions.element_to_be_clickable(
+                (By.ID, "download")
+            )
+        )
+
+        # Скачиваем PDF
+        download_button.click()
         time.sleep(5)
 
-        # проверяем наличие сохраненного файла по названию
-        today = datetime.date.today()
-        fullpath = (self.savePath + "cenniki_new-" + today.strftime("%Y-%m-%d") + "-1.pdf")
-        self.assertEqual(os.path.isfile(fullpath), True)
+        # Ищем скачанный PDF-файл
+        files = [
+            filename for filename in os.listdir(self.savePath)
+            if filename.startswith("cenniki_new")
+            and filename.endswith(".pdf")
+        ]
 
-        # получаем текст из сохраненного файла
-        # открываем файл
-        fh = open(fullpath, 'rb')
-        # открываем первую страницу
-        page_obj = next(PDFPage.get_pages(fh, caching=True, check_extractable=True)) #.__next__()
+        self.assertTrue(files, "PDF-файл не найден")
 
-        resource_manager = PDFResourceManager()
-        # создаем объект для вывода текста
-        fake_file_handle = io.StringIO()
-        # создаем конвертер для извлечения текста из PDF
-        converter = TextConverter(resource_manager, fake_file_handle)
-        # создаем интерпретатор страницы
-        page_interpreter = PDFPageInterpreter(resource_manager, converter)
-        # извлекаем текст страницы
-        page_interpreter.process_page(page_obj)
-        # забираем текст страницы в переменную page
-        page = fake_file_handle.getvalue()
+        # Выбираем последний скачанный файл
+        fullpath = os.path.join(
+            self.savePath,
+            max(
+                files,
+                key=lambda filename: os.path.getmtime(
+                    os.path.join(self.savePath, filename)
+                )
+            )
+        )
 
-        # уничтожаем созданные объекты
-        converter.close()
-        fake_file_handle.close()
 
-        # проверяем наличие введенных значений в тексте файла
-        # print(page)
+        # Получаем текст из PDF
+        with open(fullpath, 'rb') as fh:
+            resource_manager = PDFResourceManager()
+            fake_file_handle = io.StringIO()
+
+            converter = TextConverter(
+                resource_manager,
+                fake_file_handle
+            )
+
+            page_interpreter = PDFPageInterpreter(
+                resource_manager,
+                converter
+            )
+
+            for page_obj in PDFPage.get_pages(
+                fh,
+                caching=True,
+                check_extractable=True
+            ):
+                page_interpreter.process_page(page_obj)
+
+            page = fake_file_handle.getvalue()
+
+            converter.close()
+            fake_file_handle.close()
+
+        # Проверяем содержимое PDF
         self.assertIn("ООО Евроторг", page)
         self.assertIn("20.08.2025", page)
         self.assertIn("кг", page)
         self.assertIn("РФ", page)
-        self.assertIn("Конфеты Южная ночь", page)
-        # цена
+        self.assertIn("КонфетыЮжнаяночь", page)
         self.assertIn("10", page)
         self.assertIn("55", page)
 
